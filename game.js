@@ -298,6 +298,56 @@ class PowerUp {
   }
 }
 
+// ── Skins de la nave ──────────────────────────────────────────────────────────
+// Cada skin define el color del trazo, la silueta (puntos en coordenadas locales)
+// y el color de la llama. La nariz siempre apunta hacia +x.
+const SKINS = [
+  {
+    nombre: 'CLÁSICA',
+    color: '#fff',
+    puntos: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    llama: 'rgba(255, 130, 0, 0.85)',
+  },
+  {
+    nombre: 'CAZA',
+    color: '#ff6b6b',
+    puntos: [[22, 0], [4, -5], [-2, -13], [-10, -9], [-6, 0], [-10, 9], [-2, 13], [4, 5]],
+    llama: 'rgba(255, 220, 80, 0.9)',
+  },
+  {
+    nombre: 'DIAMANTE',
+    color: '#ffcc66',
+    puntos: [[20, 0], [0, -11], [-14, 0], [0, 11]],
+    llama: 'rgba(255, 90, 40, 0.85)',
+  },
+  {
+    nombre: 'FANTASMA',
+    color: '#c9a7ff',
+    puntos: [[18, 0], [-10, -8], [-4, 0], [-10, 8]],
+    llama: 'rgba(190, 140, 255, 0.85)',
+    dash: [5, 3],
+  },
+];
+
+const SKIN_KEY = 'asteroids-skin';
+let skinIndex = 0;
+let skinAviso = 0;  // segundos que se muestra el nombre de la skin al cambiar
+
+function loadSkin() {
+  try {
+    const guardado = localStorage.getItem(SKIN_KEY);
+    if (guardado !== null && /^\d+$/.test(guardado)) {
+      const i = Number(guardado);
+      if (i < SKINS.length) skinIndex = i;
+    }
+  } catch (e) { /* almacenamiento no disponible */ }
+}
+
+function saveSkin() {
+  try { localStorage.setItem(SKIN_KEY, String(skinIndex)); }
+  catch (e) { /* almacenamiento no disponible */ }
+}
+
 // ── Ship ──────────────────────────────────────────────────────────────────────
 class Ship {
   constructor() { this.reset(); }
@@ -359,18 +409,21 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
-    ctx.strokeStyle = this.speedTimer > 0 ? '#6cf' : '#fff';
+    const skin = SKINS[skinIndex];
+    // El boost sigue tiñendo la nave de cian, señal visual del power-up
+    ctx.strokeStyle = this.speedTimer > 0 ? '#6cf' : skin.color;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
-    // Silueta clásica: triángulo con muesca trasera
+    // Silueta de la skin activa
+    ctx.setLineDash(skin.dash || []);
     ctx.beginPath();
-    ctx.moveTo( 20,  0);   // nariz
-    ctx.lineTo(-12, -9);   // ala izquierda
-    ctx.lineTo( -7,  0);   // muesca trasera
-    ctx.lineTo(-12,  9);   // ala derecha
+    ctx.moveTo(skin.puntos[0][0], skin.puntos[0][1]);
+    for (let i = 1; i < skin.puntos.length; i++)
+      ctx.lineTo(skin.puntos[i][0], skin.puntos[i][1]);
     ctx.closePath();
     ctx.stroke();
+    ctx.setLineDash([]);
 
     // Llama del propulsor
     if (this.thrusting && Math.random() > 0.35) {
@@ -378,7 +431,7 @@ class Ship {
       ctx.moveTo(-8, -4);
       ctx.lineTo(-8 - rand(6, 14), 0);
       ctx.lineTo(-8,  4);
-      ctx.strokeStyle = 'rgba(255, 130, 0, 0.85)';
+      ctx.strokeStyle = skin.llama;
       ctx.stroke();
     }
 
@@ -492,6 +545,14 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  // Cambiar de skin funciona en cualquier estado, incluso en game over
+  if (skinAviso > 0) skinAviso -= dt;
+  if (pressed('KeyS')) {
+    skinIndex = (skinIndex + 1) % SKINS.length;
+    skinAviso = 1.6;
+    saveSkin();
+  }
+
   if (state === 'gameover') {
     if (pressed('Space')) initGame();
     updatePowerUps(dt);
@@ -611,6 +672,14 @@ function drawHUD() {
     ctx.fillText(`VELOCIDAD ${ship.speedTimer.toFixed(1)}s`, x, y + h + 14);
   }
 
+  // Aviso del skin activo al cambiarlo
+  if (skinAviso > 0) {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(255,255,255,${Math.min(1, skinAviso).toFixed(2)})`;
+    ctx.font = '16px monospace';
+    ctx.fillText(`SKIN: ${SKINS[skinIndex].nombre}`, W / 2, H - 22);
+  }
+
   ctx.fillStyle = '#fff';
 }
 
@@ -651,5 +720,6 @@ function loop(ts) {
   requestAnimationFrame(loop);
 }
 
+loadSkin();
 initGame();
 requestAnimationFrame(loop);
