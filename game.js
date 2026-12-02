@@ -32,6 +32,12 @@ const randInt = (min, max) => Math.floor(rand(min, max + 1));
 const POWERUP_DROP_CHANCE = 0.15;  // probabilidad de que un asteroide suelte el power-up
 const BOOST_DURATION      = 5;     // segundos de empuje doble
 
+const SHOOTING_STAR_CHANCE = 0.8;  // probabilidad de que aparezca una estrella fugaz por nivel
+const SHOOTING_STAR_SPEED  = 2.5;  // multiplicador de velocidad sobre un asteroide mediano
+const SHOOTING_STAR_TTL    = 5;    // segundos antes de que se desvanezca
+const SPARK_LIFE           = 0.45; // vida máxima de una chispa de la estrella fugaz
+const SPARK_MAX            = 50;   // tope de chispas vivas por estrella
+
 // ── Bullet ────────────────────────────────────────────────────────────────────
 class Bullet {
   constructor(x, y, angle) {
@@ -117,6 +123,133 @@ class Asteroid {
       ctx.lineTo(this.verts[i][0], this.verts[i][1]);
     ctx.closePath();
     ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ── Chispa de la estrella fugaz ───────────────────────────────────────────────
+class Spark {
+  constructor(x, y, vx, vy) {
+    this.x = x;
+    this.y = y;
+    // Sale hacia atrás respecto a la estrella y se dispersa lateralmente
+    this.vx = vx * rand(0.15, 0.45) + rand(-30, 30);
+    this.vy = vy * rand(0.15, 0.45) + rand(-30, 30);
+    this.life = rand(0.2, SPARK_LIFE);
+    this.ttl = this.life;
+    this.radius = rand(0.8, 2);
+    this.dead = false;
+  }
+
+  update(dt) {
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.vx *= 0.96;   // la chispa se frena al dispersarse
+    this.vy *= 0.96;
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  draw(alpha) {
+    const t = Math.max(0, this.ttl / this.life);
+    const g = Math.round(120 + 110 * t);
+    const b = Math.round(40 + 140 * t);   // blanco amarillento → naranja al apagarse
+    ctx.fillStyle = `rgba(255, ${g}, ${b}, ${(t * alpha).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius * t, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ── Estrella fugaz ────────────────────────────────────────────────────────────
+class ShootingStar extends Asteroid {
+  constructor(x, y) {
+    super(x, y, 2);
+    const angle = rand(0, Math.PI * 2);
+    const speed = (SPEEDS[this.size] + rand(-15, 15)) * SHOOTING_STAR_SPEED;
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.ttl = SHOOTING_STAR_TTL;
+    this.trail = [];
+    this.sparks = [];
+  }
+
+  update(dt) {
+    const px = this.x, py = this.y;
+    super.update(dt);
+    // Al envolver un borde se descarta la estela para no rayar toda la pantalla
+    if (Math.abs(this.x - px) > W / 2 || Math.abs(this.y - py) > H / 2)
+      this.trail = [];
+    this.trail.push({ x: this.x, y: this.y });
+    if (this.trail.length > 18) this.trail.shift();
+
+    // Lluvia de chispas hacia atrás, como una cola de fuegos artificiales
+    if (this.sparks.length < SPARK_MAX) {
+      const n = randInt(1, 3);
+      for (let i = 0; i < n; i++)
+        this.sparks.push(new Spark(this.x, this.y, this.vx, this.vy));
+    }
+    this.sparks.forEach(s => s.update(dt));
+    this.sparks = this.sparks.filter(s => !s.dead);
+
+    this.ttl -= dt;
+    if (this.ttl <= 0) this.dead = true;
+  }
+
+  draw() {
+    // Se desvanece durante el último segundo antes de expirar
+    const alpha = Math.max(0, Math.min(1, this.ttl));
+
+    // Cola afinada: más gruesa y brillante junto a la cabecera
+    ctx.save();
+    ctx.lineCap    = 'round';
+    ctx.lineJoin   = 'round';
+    for (let i = 1; i < this.trail.length; i++) {
+      const t = i / this.trail.length;
+      const g = Math.round(150 + 80 * t);
+      const a = (t * 0.85 * alpha).toFixed(2);
+      ctx.strokeStyle = `rgba(255, ${g}, 90, ${a})`;
+      ctx.lineWidth   = 0.5 + 3 * t;
+      ctx.beginPath();
+      ctx.moveTo(this.trail[i - 1].x, this.trail[i - 1].y);
+      ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    this.sparks.forEach(s => s.draw(alpha));
+
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.rot);
+    ctx.strokeStyle = `rgba(255, 232, 170, ${alpha.toFixed(2)})`;
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    ctx.moveTo(this.verts[0][0], this.verts[0][1]);
+    for (let i = 1; i < this.verts.length; i++)
+      ctx.lineTo(this.verts[i][0], this.verts[i][1]);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Cabecera destellante: ocho rayos, núcleo blanco y halo cálido
+    ctx.globalAlpha = alpha * (0.8 + Math.random() * 0.2);
+    ctx.shadowBlur  = 14;
+    ctx.shadowColor = '#ffcf66';
+    ctx.strokeStyle = '#fff6d0';
+    ctx.lineWidth   = 1.2;
+    const R = this.radius * 0.55;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * R * 0.45, Math.sin(a) * R * 0.45);
+      ctx.lineTo(Math.cos(a) * R,        Math.sin(a) * R);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 }
@@ -301,6 +434,16 @@ function spawnAsteroids(count) {
     } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
     asteroids.push(new Asteroid(x, y, 3));
   }
+
+  // Una estrella fugaz por nivel, como máximo, lejos del punto de aparición
+  if (Math.random() < SHOOTING_STAR_CHANCE) {
+    let x, y;
+    do {
+      x = rand(0, W);
+      y = rand(0, H);
+    } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
+    asteroids.push(new ShootingStar(x, y));
+  }
 }
 
 function initGame() {
@@ -363,6 +506,7 @@ function update(dt) {
     particles.forEach(p => p.update(dt));
     particles = particles.filter(p => !p.dead);
     asteroids.forEach(a => a.update(dt));
+    asteroids = asteroids.filter(a => !a.dead);
     if (deadTimer <= 0) { state = 'playing'; ship.reset(); }
     return;
   }
