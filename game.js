@@ -29,13 +29,21 @@ const dist  = (a, b)   => Math.hypot(a.x - b.x, a.y - b.y);
 const rand  = (min, max) => min + Math.random() * (max - min);
 const randInt = (min, max) => Math.floor(rand(min, max + 1));
 
-const POWERUP_DROP_CHANCE = 0.15;  // probabilidad de que un asteroide suelte el power-up
+const POWERUP_DROP_CHANCE = 0.15;  // probabilidad de que un asteroide suelte un power-up
 const BOOST_DURATION      = 5;     // segundos de empuje doble
 const TRIPLE_DURATION     = 5;     // segundos de ráfaga triple
-const TRIPLE_DROP_SHARE   = 0.5;   // parte de los power-ups que son de triple disparo
+const TRIPLE_DROP_SHARE   = 1 / 3; // parte de los power-ups que son de triple disparo
 const BURST_SHOTS         = 3;     // balas por ráfaga
 const BURST_INTERVAL      = 0.06;  // segundos entre balas de la ráfaga
 const BURST_SPREAD        = Math.PI / 4;  // 45° de los disparos laterales
+
+const SHIELD_DURATION     = 6;     // segundos que dura el escudo
+const SHIELD_DROP_CHANCE  = 0.5;   // probabilidad de que un caza suelte el escudo
+
+const SHOOTER_FIRE_INTERVAL = 1.8; // segundos entre disparos del caza
+const SHOOTER_BULLET_SPEED  = 210; // px/s de las balas enemigas
+const SHOOTER_BULLET_TTL    = 4;   // segundos de vida de las balas enemigas
+const SHOOTER_POINTS        = 150; // puntos por derribar un caza
 
 const SHOOTING_STAR_CHANCE = 0.8;  // probabilidad de que aparezca una estrella fugaz por nivel
 const SHOOTING_STAR_SPEED  = 2.5;  // multiplicador de velocidad sobre un asteroide mediano
@@ -45,14 +53,15 @@ const SPARK_MAX            = 50;   // tope de chispas vivas por estrella
 
 // ── Bullet ────────────────────────────────────────────────────────────────────
 class Bullet {
-  constructor(x, y, angle) {
+  constructor(x, y, angle, hostile = false) {
     this.x = x;
     this.y = y;
-    const SPEED = 520;
+    this.hostile = hostile;
+    const SPEED = hostile ? SHOOTER_BULLET_SPEED : 520;
     this.vx = Math.cos(angle) * SPEED;
     this.vy = Math.sin(angle) * SPEED;
-    this.ttl  = 1.1;
-    this.radius = 2;
+    this.ttl  = hostile ? SHOOTER_BULLET_TTL : 1.1;
+    this.radius = hostile ? 3 : 2;
     this.dead = false;
   }
 
@@ -64,7 +73,7 @@ class Bullet {
   }
 
   draw() {
-    ctx.fillStyle = '#fff';
+    ctx.fillStyle = this.hostile ? '#f66' : '#fff';
     ctx.beginPath();
     ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
     ctx.fill();
@@ -128,6 +137,68 @@ class Asteroid {
       ctx.lineTo(this.verts[i][0], this.verts[i][1]);
     ctx.closePath();
     ctx.stroke();
+    ctx.restore();
+  }
+}
+
+// ── Caza enemigo: dispara a la nave ───────────────────────────────────────────
+class Shooter {
+  constructor(x, y) {
+    this.x = x;
+    this.y = y;
+    this.radius = 14;
+    this.dead = false;
+
+    const angle = rand(0, Math.PI * 2);
+    const speed = rand(50, 80);
+    this.vx = Math.cos(angle) * speed;
+    this.vy = Math.sin(angle) * speed;
+    this.angle = angle;
+    this.fireTimer = rand(0.5, SHOOTER_FIRE_INTERVAL); // primer disparo escalonado
+  }
+
+  update(dt) {
+    this.x = wrap(this.x + this.vx * dt, W);
+    this.y = wrap(this.y + this.vy * dt, H);
+    if (ship.dead) return [];
+
+    this.angle = Math.atan2(ship.y - this.y, ship.x - this.x);
+    this.fireTimer -= dt;
+    if (this.fireTimer > 0) return [];
+
+    this.fireTimer += SHOOTER_FIRE_INTERVAL;
+    const NOSE = this.radius + 2;
+    return [new Bullet(
+      this.x + Math.cos(this.angle) * NOSE,
+      this.y + Math.sin(this.angle) * NOSE,
+      this.angle,
+      true,
+    )];
+  }
+
+  draw() {
+    ctx.save();
+    ctx.translate(this.x, this.y);
+    ctx.rotate(this.angle);
+    ctx.strokeStyle = '#f66';
+    ctx.lineWidth   = 1.5;
+    ctx.lineJoin    = 'round';
+
+    // Silueta similar a la nave, pero roja
+    ctx.beginPath();
+    ctx.moveTo( 14,  0);
+    ctx.lineTo(-10, -10);
+    ctx.lineTo( -5,  0);
+    ctx.lineTo(-10, 10);
+    ctx.closePath();
+    ctx.stroke();
+
+    // El núcleo se enciende justo antes de disparar
+    const carga = 1 - Math.max(0, Math.min(1, this.fireTimer / SHOOTER_FIRE_INTERVAL));
+    ctx.fillStyle = `rgba(255, 102, 102, ${(0.4 + 0.6 * carga).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 2 + carga * 2, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 }
@@ -259,12 +330,12 @@ class ShootingStar extends Asteroid {
   }
 }
 
-// ── Power-ups: velocidad y triple disparo ─────────────────────────────────────
+// ── Power-ups: velocidad, escudo y triple disparo ─────────────────────────────
 class PowerUp {
   constructor(x, y, kind = 'speed') {
     this.x     = x;
     this.y     = y;
-    this.kind  = kind;   // 'speed' | 'triple'
+    this.kind  = kind; // 'speed' | 'shield' | 'triple'
     this.radius = 14;
     this.ttl   = 10;   // desaparece si no se recoge a tiempo
     this.pulse = rand(0, Math.PI * 2);
@@ -280,9 +351,9 @@ class PowerUp {
   draw() {
     // Se desvanece durante el último segundo antes de expirar
     const alpha = Math.min(1, this.ttl).toFixed(2);
-    const triple = this.kind === 'triple';
-    const color = triple ? `rgba(255, 170, 60, ${alpha})`
-                         : `rgba(102, 204, 255, ${alpha})`;
+    const color = this.kind === 'triple' ? `rgba(255, 170, 60, ${alpha})`
+                : this.kind === 'shield' ? `rgba(102, 255, 153, ${alpha})`
+                : `rgba(102, 204, 255, ${alpha})`;
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.strokeStyle = color;
@@ -291,28 +362,44 @@ class PowerUp {
     ctx.lineJoin    = 'round';
     const r = this.radius + Math.sin(this.pulse) * 1.5;
 
-    // Rombo común a ambos power-ups
-    ctx.beginPath();
-    ctx.moveTo( 0, -r);
-    ctx.lineTo( r,  0);
-    ctx.lineTo( 0,  r);
-    ctx.lineTo(-r,  0);
-    ctx.closePath();
-    ctx.stroke();
-
-    if (triple) {
-      // Tres puntos alineados: icono del triple disparo
-      for (const dx of [-6, 0, 6]) {
-        ctx.beginPath();
-        ctx.arc(dx, 0, 2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // Flecha doble que sugiere velocidad
+    if (this.kind === 'shield') {
+      // Hexágono con un arco interior que sugiere una barrera
       ctx.beginPath();
-      ctx.moveTo(-6, -5); ctx.lineTo(-1, 0); ctx.lineTo(-6, 5);
-      ctx.moveTo( 1, -5); ctx.lineTo( 6, 0); ctx.lineTo( 1, 5);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+        const px = Math.cos(a) * r, py = Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
       ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.5, Math.PI * 0.15, Math.PI * 1.85);
+      ctx.stroke();
+    } else {
+      // Rombo común a velocidad y triple disparo
+      ctx.beginPath();
+      ctx.moveTo( 0, -r);
+      ctx.lineTo( r,  0);
+      ctx.lineTo( 0,  r);
+      ctx.lineTo(-r,  0);
+      ctx.closePath();
+      ctx.stroke();
+
+      if (this.kind === 'triple') {
+        // Tres puntos alineados: icono del triple disparo
+        for (const dx of [-6, 0, 6]) {
+          ctx.beginPath();
+          ctx.arc(dx, 0, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        // Flecha doble que sugiere velocidad
+        ctx.beginPath();
+        ctx.moveTo(-6, -5); ctx.lineTo(-1, 0); ctx.lineTo(-6, 5);
+        ctx.moveTo( 1, -5); ctx.lineTo( 6, 0); ctx.lineTo( 1, 5);
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -385,6 +472,8 @@ class Ship {
     this.speedTimer    = 0;
     this.tripleTimer   = 0;
     this.burst         = null;   // ráfaga pendiente de disparo
+    this.shieldTimer   = 0;
+    this.shieldPulse   = 0;
     this.dead          = false;
   }
 
@@ -395,6 +484,10 @@ class Ship {
     if (this.shootCooldown > 0) this.shootCooldown -= dt;
     if (this.speedTimer    > 0) this.speedTimer    -= dt;
     if (this.tripleTimer   > 0) this.tripleTimer   -= dt;
+    if (this.shieldTimer   > 0) {
+      this.shieldTimer -= dt;
+      this.shieldPulse += dt * 6;
+    }
 
     const ROT  = 3.5;    // rad/s
     const DRAG = 0.987;
@@ -457,6 +550,17 @@ class Ship {
 
   draw() {
     if (this.dead) return;
+
+    // Anillo pulsante mientras el escudo esté activo
+    if (this.shieldTimer > 0) {
+      const alpha = 0.35 + 0.25 * Math.sin(this.shieldPulse);
+      ctx.strokeStyle = `rgba(102, 255, 153, ${alpha.toFixed(2)})`;
+      ctx.lineWidth   = 2;
+      ctx.beginPath();
+      ctx.arc(this.x, this.y, this.radius + 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // Parpadeo durante invencibilidad de reaparición
     if (this.invincible > 0 && Math.floor(this.invincible * 8) % 2 === 0) return;
 
@@ -527,7 +631,7 @@ class Particle {
 }
 
 // ── Estado del juego ──────────────────────────────────────────────────────────
-let ship, bullets, asteroids, particles, powerups;
+let ship, bullets, asteroids, particles, powerups, shooters;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
@@ -552,6 +656,17 @@ function spawnAsteroids(count) {
     } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
     asteroids.push(new ShootingStar(x, y));
   }
+
+  // Cazas: uno por nivel, dos a partir del cuarto
+  const shooterCount = level >= 4 ? 2 : 1;
+  for (let i = 0; i < shooterCount; i++) {
+    let x, y;
+    do {
+      x = rand(0, W);
+      y = rand(0, H);
+    } while (Math.hypot(x - W / 2, y - H / 2) < SAFE_DIST);
+    shooters.push(new Shooter(x, y));
+  }
 }
 
 function initGame() {
@@ -560,6 +675,7 @@ function initGame() {
   asteroids = [];
   particles = [];
   powerups  = [];
+  shooters  = [];
   score  = 0;
   lives  = 3;
   level  = 1;
@@ -572,6 +688,7 @@ function nextLevel() {
   bullets   = [];
   particles = [];
   powerups  = [];
+  shooters  = [];
   ship.reset();
   spawnAsteroids(3 + level);
 }
@@ -590,6 +707,8 @@ function killShip() {
   ship.speedTimer  = 0;   // la muerte cancela el boost
   ship.tripleTimer = 0;   // y también la ráfaga triple
   ship.burst       = null;
+  ship.shieldTimer = 0;   // y también el escudo
+  bullets = bullets.filter(b => !b.hostile); // no matan al reaparecer
   ship.dead = true;
   lives--;
   if (lives <= 0) {
@@ -636,6 +755,7 @@ function update(dt) {
 
   bullets.push(...ship.update(dt));   // incluye las balas pendientes de la ráfaga
   bullets.forEach(b => b.update(dt));
+  for (const s of shooters) bullets.push(...s.update(dt));
   asteroids.forEach(a => a.update(dt));
   particles.forEach(p => p.update(dt));
   updatePowerUps(dt);
@@ -643,9 +763,10 @@ function update(dt) {
   bullets   = bullets.filter(b => !b.dead);
   particles = particles.filter(p => !p.dead);
 
-  // Bala vs asteroide
+  // Bala del jugador vs asteroide / caza
   const newAsteroids = [];
   for (const b of bullets) {
+    if (b.hostile || b.dead) continue;
     for (const a of asteroids) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
@@ -653,24 +774,68 @@ function update(dt) {
         score += POINTS[a.size];
         explode(a.x, a.y, a.size * 5);
         if (Math.random() < POWERUP_DROP_CHANCE) {
-          const kind = Math.random() < TRIPLE_DROP_SHARE ? 'triple' : 'speed';
+          const roll = Math.random();
+          const kind = roll < TRIPLE_DROP_SHARE ? 'triple'
+                     : roll < TRIPLE_DROP_SHARE + 1 / 3 ? 'shield' : 'speed';
           powerups.push(new PowerUp(a.x, a.y, kind));
         }
         newAsteroids.push(...a.split());
       }
     }
+    for (const s of shooters) {
+      if (!s.dead && !b.dead && dist(b, s) < s.radius) {
+        b.dead = true;
+        s.dead = true;
+        score += SHOOTER_POINTS;
+        explode(s.x, s.y, 12);
+        if (Math.random() < SHIELD_DROP_CHANCE)
+          powerups.push(new PowerUp(s.x, s.y, 'shield'));
+      }
+    }
   }
   asteroids = asteroids.filter(a => !a.dead).concat(newAsteroids);
+  shooters  = shooters.filter(s => !s.dead);
   bullets   = bullets.filter(b => !b.dead);
 
-  // Nave vs asteroide
-  if (ship.invincible <= 0) {
-    for (const a of asteroids) {
-      if (dist(ship, a) < ship.radius + a.radius * 0.82) {
+  // Bala enemiga vs nave: con escudo se absorbe, sin escudo mata
+  for (const b of bullets) {
+    if (!b.hostile || b.dead || ship.dead) continue;
+    if (dist(ship, b) < ship.radius + b.radius) {
+      b.dead = true;
+      if (ship.shieldTimer > 0) {
+        explode(b.x, b.y, 3);
+      } else if (ship.invincible <= 0) {
         killShip();
         break;
       }
     }
+  }
+  bullets = bullets.filter(b => !b.dead);
+
+  // Nave vs asteroide / estrella fugaz / caza: el escudo los destruye al contacto
+  if (!ship.dead) {
+    for (const a of asteroids) {
+      if (a.dead || dist(ship, a) >= ship.radius + a.radius * 0.82) continue;
+      if (ship.shieldTimer > 0) {
+        a.dead = true;
+        explode(a.x, a.y, a.size * 5);
+      } else if (ship.invincible <= 0) {
+        killShip();
+        break;
+      }
+    }
+    for (const s of shooters) {
+      if (ship.dead || s.dead || dist(ship, s) >= ship.radius + s.radius * 0.82) continue;
+      if (ship.shieldTimer > 0) {
+        s.dead = true;
+        explode(s.x, s.y, 12);
+      } else if (ship.invincible <= 0) {
+        killShip();
+        break;
+      }
+    }
+    asteroids = asteroids.filter(a => !a.dead);
+    shooters  = shooters.filter(s => !s.dead);
   }
 
   // Nave vs power-up: recoger otro reinicia el timer, no lo acumula
@@ -681,6 +846,8 @@ function update(dt) {
         if (p.kind === 'triple') {
           ship.tripleTimer = TRIPLE_DURATION;
           bullets.push(...ship.fireBurst());   // ráfaga inmediata al recoger
+        } else if (p.kind === 'shield') {
+          ship.shieldTimer = SHIELD_DURATION;
         } else {
           ship.speedTimer = BOOST_DURATION;
         }
@@ -725,27 +892,22 @@ function drawHUD() {
   for (let i = 0; i < lives; i++)
     drawLifeIcon(W - 16 - i * 22, 18);
 
-  // Indicador del power-up de velocidad: barra + tiempo restante
-  if (ship.speedTimer > 0) {
-    const x = 14, y = 38, w = 100, h = 8;
-    ctx.fillStyle = 'rgba(102, 204, 255, 0.25)';
-    ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = '#6cf';
-    ctx.fillRect(x, y, w * Math.min(1, ship.speedTimer / BOOST_DURATION), h);
-    ctx.textAlign = 'left';
-    ctx.fillText(`VELOCIDAD ${ship.speedTimer.toFixed(1)}s`, x, y + h + 14);
-  }
+  // Indicadores de los power-ups activos: barras apiladas con tiempo restante
+  const barras = [
+    [ship.speedTimer, BOOST_DURATION, 'rgba(102, 204, 255, 0.25)', '#6cf', 'VELOCIDAD'],
+    [ship.shieldTimer, SHIELD_DURATION, 'rgba(102, 255, 153, 0.25)', '#6f9', 'ESCUDO'],
+    [ship.tripleTimer, TRIPLE_DURATION, 'rgba(255, 170, 60, 0.25)', '#fa6', 'TRIPLE'],
+  ].filter(([timer]) => timer > 0);
 
-  // Indicador del power-up de triple disparo: barra + tiempo restante
-  if (ship.tripleTimer > 0) {
-    const x = 14, y = 74, w = 100, h = 8;
-    ctx.fillStyle = 'rgba(255, 170, 60, 0.25)';
+  barras.forEach(([timer, duration, bg, fg, label], i) => {
+    const x = 14, y = 38 + i * 36, w = 100, h = 8;
+    ctx.fillStyle = bg;
     ctx.fillRect(x, y, w, h);
-    ctx.fillStyle = '#fa6';
-    ctx.fillRect(x, y, w * Math.min(1, ship.tripleTimer / TRIPLE_DURATION), h);
+    ctx.fillStyle = fg;
+    ctx.fillRect(x, y, w * Math.min(1, timer / duration), h);
     ctx.textAlign = 'left';
-    ctx.fillText(`TRIPLE ${ship.tripleTimer.toFixed(1)}s`, x, y + h + 14);
-  }
+    ctx.fillText(`${label} ${timer.toFixed(1)}s`, x, y + h + 14);
+  });
 
   // Aviso del skin activo al cambiarlo
   if (skinAviso > 0) {
@@ -774,6 +936,7 @@ function draw() {
 
   particles.forEach(p => p.draw());
   asteroids.forEach(a => a.draw());
+  shooters.forEach(s => s.draw());
   powerups.forEach(p => p.draw());
   bullets.forEach(b => b.draw());
   ship.draw();
