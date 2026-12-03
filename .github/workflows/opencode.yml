@@ -47,4 +47,5 @@ jobs:
       - name: Run OpenCode
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: ~/.opencode/bin/opencode github run --model opencode/claude-sonnet-4-5
+          MODEL: opencode/hy4-flash-free
+        run: ~/.opencode/bin/opencode github run
