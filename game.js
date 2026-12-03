@@ -434,11 +434,23 @@ const SKINS = [
     llama: 'rgba(190, 140, 255, 0.85)',
     dash: [5, 3],
   },
+  {
+    nombre: 'TRIPLE PUNTO',
+    color: '#ffd700',
+    puntos: [[20, 0], [-12, -9], [-7, 0], [-12, 9]],
+    llama: 'rgba(255, 215, 0, 0.9)',
+    escala: 3,          // nave tres veces más grande que la original
+    multiplicador: 3,   // el jugador recibe el triple de puntos
+    solido: true,       // relleno sólido dorado
+  },
 ];
 
 const SKIN_KEY = 'asteroids-skin';
 let skinIndex = 0;
 let skinAviso = 0;  // segundos que se muestra el nombre de la skin al cambiar
+
+const shipEscala = () => SKINS[skinIndex].escala || 1;
+const puntosMultiplicador = () => SKINS[skinIndex].multiplicador || 1;
 
 function loadSkin() {
   try {
@@ -465,7 +477,7 @@ class Ship {
     this.angle  = -Math.PI / 2;
     this.vx     = 0;
     this.vy     = 0;
-    this.radius = 12;
+    this.applySkin();
     this.thrusting     = false;
     this.invincible    = 3;
     this.shootCooldown = 0;
@@ -475,6 +487,10 @@ class Ship {
     this.shieldTimer   = 0;
     this.shieldPulse   = 0;
     this.dead          = false;
+  }
+
+  applySkin() {
+    this.radius = 12 * shipEscala();
   }
 
   update(dt) {
@@ -525,7 +541,7 @@ class Ship {
 
   fireBurst() {
     // Ráfaga: bala central recta y dos laterales a ±45°, la primera sale ya
-    const NOSE = 21;
+    const NOSE = 21 * shipEscala();
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
     this.burst = {
@@ -542,7 +558,7 @@ class Ship {
     if (this.shootCooldown > 0 || this.dead) return [];
     if (this.tripleTimer > 0) return this.fireBurst();
     this.shootCooldown = 0.2;
-    const NOSE = 21;
+    const NOSE = 21 * shipEscala();
     const ox = this.x + Math.cos(this.angle) * NOSE;
     const oy = this.y + Math.sin(this.angle) * NOSE;
     return [new Bullet(ox, oy, this.angle)];
@@ -567,10 +583,12 @@ class Ship {
     ctx.save();
     ctx.translate(this.x, this.y);
     ctx.rotate(this.angle);
+    ctx.scale(shipEscala(), shipEscala());
     const skin = SKINS[skinIndex];
     // Los power-ups tiñen la nave: naranja con triple, cian con velocidad
-    ctx.strokeStyle = this.tripleTimer > 0 ? '#fa6'
-                    : this.speedTimer  > 0 ? '#6cf' : skin.color;
+    const color = this.tripleTimer > 0 ? '#fa6'
+                : this.speedTimer  > 0 ? '#6cf' : skin.color;
+    ctx.strokeStyle = color;
     ctx.lineWidth   = 1.5;
     ctx.lineJoin    = 'round';
 
@@ -581,6 +599,10 @@ class Ship {
     for (let i = 1; i < skin.puntos.length; i++)
       ctx.lineTo(skin.puntos[i][0], skin.puntos[i][1]);
     ctx.closePath();
+    if (skin.solido) {
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
     ctx.stroke();
     ctx.setLineDash([]);
 
@@ -725,6 +747,7 @@ function update(dt) {
   if (skinAviso > 0) skinAviso -= dt;
   if (pressed('KeyS')) {
     skinIndex = (skinIndex + 1) % SKINS.length;
+    ship.applySkin();
     skinAviso = 1.6;
     saveSkin();
   }
@@ -771,7 +794,7 @@ function update(dt) {
       if (!a.dead && !b.dead && dist(b, a) < a.radius) {
         b.dead = true;
         a.dead = true;
-        score += POINTS[a.size];
+        score += POINTS[a.size] * puntosMultiplicador();
         explode(a.x, a.y, a.size * 5);
         if (Math.random() < POWERUP_DROP_CHANCE) {
           const roll = Math.random();
@@ -786,7 +809,7 @@ function update(dt) {
       if (!s.dead && !b.dead && dist(b, s) < s.radius) {
         b.dead = true;
         s.dead = true;
-        score += SHOOTER_POINTS;
+        score += SHOOTER_POINTS * puntosMultiplicador();
         explode(s.x, s.y, 12);
         if (Math.random() < SHIELD_DROP_CHANCE)
           powerups.push(new PowerUp(s.x, s.y, 'shield'));
