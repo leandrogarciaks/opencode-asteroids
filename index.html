@@ -2,25 +2,72 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Asteroids</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <style>
+    :root { --sb: env(safe-area-inset-bottom, 0px); }
     * { margin: 0; padding: 0; box-sizing: border-box; }
+    html { height: 100%; }
     body {
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
       background: #000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
     }
     canvas {
       display: block;
-      border: 1px solid #222;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
     }
+
+    /* Controles táctiles: el script añade .tactil en pantallas táctiles */
+    #controles { display: none; }
+    body.tactil #controles {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+    .ctrl {
+      position: absolute;
+      pointer-events: auto;
+      width: clamp(48px, 14vw, 64px);
+      height: clamp(48px, 14vw, 64px);
+      background: rgba(255, 255, 255, 0.1);
+      border: 2px solid rgba(255, 255, 255, 0.45);
+      border-radius: 14px;
+      color: #fff;
+      font: 600 22px/1 monospace;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .ctrl:active { background: rgba(255, 255, 255, 0.28); }
+    #btn-izq     { left: 16px;  bottom: calc(20px + var(--sb)); }
+    #btn-der     { left: calc(16px + clamp(48px, 14vw, 64px) + 10px); bottom: calc(20px + var(--sb)); }
+    #btn-empuje  { right: calc(16px + clamp(48px, 14vw, 64px) + 10px); bottom: calc(20px + var(--sb)); }
+    #btn-disparo { right: 16px; bottom: calc(20px + var(--sb)); }
   </style>
 </head>
 <body>
-  <canvas id="canvas" width="800" height="600"></canvas>
+  <canvas id="canvas"></canvas>
+  <div id="controles">
+    <button id="btn-izq" class="ctrl" aria-label="Girar a la izquierda">◀</button>
+    <button id="btn-der" class="ctrl" aria-label="Girar a la derecha">▶</button>
+    <button id="btn-empuje" class="ctrl" aria-label="Empujar">▲</button>
+    <button id="btn-disparo" class="ctrl" aria-label="Disparar">●</button>
+  </div>
   <script src="game.js"></script>
 </body>
 </html>

@@ -2,8 +2,8 @@
 
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
-const W = 800;
-const H = 600;
+let W = 800;
+let H = 600;
 
 // ── Input ─────────────────────────────────────────────────────────────────────
 const keys = {};
@@ -22,6 +22,62 @@ function pressed(code) {
   justPressed[code] = false;
   return val;
 }
+
+// ── Controles táctiles ────────────────────────────────────────────────────────
+// Los botones de pantalla alimentan el mismo mapa de teclas que el teclado.
+const touchUI = window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+let touchFire = false;
+if (touchUI) document.body.classList.add('tactil');
+
+function bindControl(id, code) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    keys[code] = true;
+    justPressed[code] = true;
+    if (code === 'Space') touchFire = true;
+  });
+  const soltar = e => {
+    e.preventDefault();
+    keys[code] = false;
+    if (code === 'Space') touchFire = false;
+  };
+  el.addEventListener('pointerup', soltar);
+  el.addEventListener('pointercancel', soltar);
+  el.addEventListener('pointerleave', soltar);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
+bindControl('btn-izq', 'ArrowLeft');
+bindControl('btn-der', 'ArrowRight');
+bindControl('btn-empuje', 'ArrowUp');
+bindControl('btn-disparo', 'Space');
+
+// ── Pantalla responsive ───────────────────────────────────────────────────────
+// El lienzo ocupa toda la ventana; el mundo de juego se mide en píxeles CSS.
+function resize() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
+
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width  = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  W = w;
+  H = h;
+
+  // Reubica lo que quedó fuera de pantalla al cambiar el tamaño o girar
+  const entidades = [ship, ...(bullets || []), ...(asteroids || []),
+                     ...(particles || []), ...(powerups || []), ...(shooters || [])];
+  for (const e of entidades) {
+    if (!e) continue;
+    e.x = wrap(e.x, W);
+    e.y = wrap(e.y, H);
+  }
+}
+window.addEventListener('resize', resize);
+window.addEventListener('orientationchange', () => setTimeout(resize, 100));
 
 // ── Utils ─────────────────────────────────────────────────────────────────────
 const wrap  = (v, max) => ((v % max) + max) % max;
@@ -657,9 +713,10 @@ let ship, bullets, asteroids, particles, powerups, shooters;
 let score, lives, level;
 let state;      // 'playing' | 'dead' | 'gameover'
 let deadTimer;
+let hintTimer;  // segundos que se muestran las instrucciones táctiles
 
 function spawnAsteroids(count) {
-  const SAFE_DIST = 130;
+  const SAFE_DIST = Math.min(130, Math.min(W, H) / 3);
   for (let i = 0; i < count; i++) {
     let x, y;
     do {
@@ -702,6 +759,7 @@ function initGame() {
   lives  = 3;
   level  = 1;
   state  = 'playing';
+  hintTimer = touchUI ? 6 : 0;
   spawnAsteroids(4);
 }
 
@@ -743,6 +801,10 @@ function killShip() {
 
 // ── Update ────────────────────────────────────────────────────────────────────
 function update(dt) {
+  if (hintTimer > 0) hintTimer -= dt;
+  // Mantener pulsado el botón de disparo dispara de forma continua en móvil
+  if (touchFire && ship && ship.shootCooldown <= 0) justPressed.Space = true;
+
   // Cambiar de skin funciona en cualquier estado, incluso en game over
   if (skinAviso > 0) skinAviso -= dt;
   if (pressed('KeyS')) {
@@ -943,14 +1005,16 @@ function drawHUD() {
   ctx.fillStyle = '#fff';
 }
 
-function drawOverlay(title, sub) {
+function drawOverlay(title, sub1, sub2) {
+  const s = Math.min(1, W / 600);
   ctx.textAlign   = 'center';
   ctx.fillStyle   = '#fff';
-  ctx.font        = 'bold 46px monospace';
-  ctx.fillText(title, W / 2, H / 2 - 18);
-  ctx.font        = '18px monospace';
+  ctx.font        = `bold ${Math.max(22, Math.round(46 * s))}px monospace`;
+  ctx.fillText(title, W / 2, H / 2 - 18 * s);
+  ctx.font        = `${Math.max(11, Math.round(18 * s))}px monospace`;
   ctx.fillStyle   = 'rgba(255,255,255,0.65)';
-  ctx.fillText(sub, W / 2, H / 2 + 22);
+  ctx.fillText(sub1, W / 2, H / 2 + 22 * s);
+  if (sub2) ctx.fillText(sub2, W / 2, H / 2 + 46 * s);
 }
 
 function draw() {
@@ -966,8 +1030,17 @@ function draw() {
 
   drawHUD();
 
+  if (hintTimer > 0 && state === 'playing') {
+    const s = Math.min(1, W / 600);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(255,255,255,${(Math.min(1, hintTimer) * 0.75).toFixed(2)})`;
+    ctx.font = `${Math.max(10, Math.round(13 * s))}px monospace`;
+    ctx.fillText('◀ ▶ GIRAR   ▲ EMPUJE   ● DISPARO', W / 2, H - 96);
+  }
+
   if (state === 'gameover')
-    drawOverlay('GAME OVER', `PUNTAJE: ${score}   —   ESPACIO PARA REINICIAR`);
+    drawOverlay('GAME OVER', `PUNTAJE: ${score}`,
+                touchUI ? 'TOCA DISPARO PARA REINICIAR' : 'ESPACIO PARA REINICIAR');
 }
 
 // ── Loop principal ────────────────────────────────────────────────────────────
@@ -982,5 +1055,6 @@ function loop(ts) {
 }
 
 loadSkin();
+resize();
 initGame();
 requestAnimationFrame(loop);
