@@ -1,0 +1,100 @@
+name: Issue Triage
+
+# Triaje automático de issues recién creados. OpenCode analiza el contenido,
+# genera un resumen, cita el texto original del usuario y asigna una etiqueta
+# según el tipo de issue (bug / feature / question).
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  id-token: write
+  contents: read
+  issues: write
+
+jobs:
+  opencode:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Configurar usuario de Git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Install OpenCode
+        run: curl -fsSL https://opencode.ai/install | bash
+
+      - name: Sign in to OpenCode
+        env:
+          AUDIENCE: https://opencode.ai/console
+        run: |
+          oidc=$(curl -sSf --oauth2-bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$AUDIENCE" | jq -r .value)
+          token=$(curl -sSf https://opencode.ai/console/auth/oauth/token \
+            -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange \
+            -d subject_token_type=urn:ietf:params:oauth:token-type:jwt \
+            -d client_id=sk_0019bfc6-5772-44d6-919d-18800a482a20 \
+            -d subject_token="$oidc" | jq -r .access_token)
+          echo "::add-mask::$token"
+          echo "OPENCODE_API_KEY=$token" >> "$GITHUB_ENV"
+
+      - name: Triar y formatear el issue
+        uses: anomalyco/opencode/github@latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          model: opencode/hy4-flash-free
+          use_github_token: true
+          prompt: |
+            Tría el issue #${{ github.event.issue.number }} de este repositorio.
+            El título es: ${{ github.event.issue.title }}
+            El autor es: @${{ github.event.issue.user.login }}
+
+            Realiza exactamente estas acciones, en este orden:
+
+            1. Clasifica el contenido del issue en UNA de estas etiquetas según corresponda:
+               - "bug": informa de un fallo, error o comportamiento inesperado.
+               - "feature": propone una funcionalidad nueva o una mejora.
+               - "question": plantea una duda o pregunta.
+               Si el contenido es ambiguo, elige la etiqueta más cercana y menciónalo en el resumen.
+               Crea la etiqueta si no existe en el repositorio y asígnale el color adecuado
+               (bug: d73a4a, feature: a2eeef, question: d876e3). Añade la etiqueta al issue.
+
+            2. Lee el cuerpo original del issue sin modificar ni una sola palabra del texto del usuario.
+
+            3. Reemplaza el cuerpo del issue con esta estructura exacta (en español):
+
+               ## Resumen
+
+               <Un resumen de 2 a 4 frases generado por ti, en español, que explique
+               de qué trata el issue y qué se espera hacer al respecto.>
+
+               ## Contenido original
+
+               > <Cita aquí el cuerpo original del usuario, tal cual está. Usa el prefijo
+               > ">" en CADA línea, incluidas las líneas vacías (escribe "> " en esas).
+               > No corrijas ortografía, no reescribas, no recortes ni añadas nada al texto.>
+
+               ---
+
+               ## Información adicional
+
+               - **Issue:** #${{ github.event.issue.number }}
+               - **Autor:** @${{ github.event.issue.user.login }}
+               - **Fecha de creación:** ${{ github.event.issue.created_at }}
+               - **URL:** ${{ github.event.issue.html_url }}
+
+            4. Usa la API de GitHub (con el GITHUB_TOKEN disponible en el entorno) para
+               actualizar el cuerpo del issue con el contenido generado en el paso 3 y
+               añadir la etiqueta elegida en el paso 1. No cambies el título, no cierres
+               el issue y no escribas comentarios: solo edita el cuerpo y las etiquetas.
+
+            Importante: el texto original del usuario debe conservarse de forma literal
+            dentro del bloque de cita con ">". El resumen y la información adicional van
+            arriba y abajo respectivamente, sin alterar lo que la persona escribió.
